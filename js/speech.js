@@ -293,6 +293,12 @@
     return new Promise((r) => { const t0 = Date.now(); const tick = () => { loadVoices(); if (TTS.english().length || Date.now() - t0 > ms) r(); else setTimeout(tick, 100); }; tick(); });
   }
   TTS.speak = function (text, opts = {}) {
+    if (window.Music) Music.duck(true);
+    const pr = speakInner(text, opts);
+    pr.then(() => { if (window.Music) Music.duck(false); });
+    return pr;
+  };
+  function speakInner(text, opts) {
     const st = window.Store ? Store.get().settings : {};
     const rate = (opts.rate || st.rate || 0.92) * (opts.slow ? 0.7 : 1);
     TTS.stop();
@@ -319,7 +325,7 @@
     }
     if (/[ăâđêôơưàáạảãèéẹẻẽìíịỉĩòóọỏõùúụủũỳýỵỷỹ]/i.test(text) && /^\S+(\s\S+)?$/.test(String(text).trim())) return TTS.live(text, { lang: "vi-VN", rate: 1 });
     return waitVoices(1200).then(() => TTS.live(text, opts));
-  };
+  }
   TTS.live = function (text, opts = {}) {
     return new Promise((resolve) => {
       if (!window.speechSynthesis) return resolve(false);
@@ -391,12 +397,14 @@
      Trả về controller { stop(), done: Promise<capture> }
      capture = { blob, url, levels:[{t,v}], duration, alts:[{t,c}], error }
      --------------------------------------------------------------- */
+  const IOS = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
   S.capture = function (opts = {}) {
+    if (window.Music) Music.pause(true);
     const st = window.Store ? Store.get().settings : {};
     const wantStt = opts.stt !== false && S.sttSupported && !(st.engine === "azure" && st.azureKey && !opts.forceStt);
     // Nếu lần trước ghi âm + nhận diện tranh micro (iOS), lần này chỉ nhận diện (trừ khi chấm Azure cần bản ghi)
     const azureOn = st.engine === "azure" && st.azureKey;
-    if (st.micConflict) S.micConflict = true;
+    if (st.micConflict || IOS) S.micConflict = true; // iOS: ghi âm + nhận diện cùng lúc hay giành micro → chỉ nhận diện
     const wantRec = Rec.supported && st.record !== false && (!S.micConflict || azureOn || opts.stt === false);
     let stopped = false, mr = null, chunks = [], levels = [], t0 = 0, raf = 0, analyser = null, srcNode = null;
     let rec = null, finals = [], interim = "", altsBest = [];
@@ -415,6 +423,7 @@
       }
       // Trả micro ngay sau mỗi lượt: tránh tranh chấp với nhận diện và để loa phát to bình thường
       Rec.release();
+      if (window.Music) Music.pause(false);
       resolveDone(result);
     };
     function buildAlts() {

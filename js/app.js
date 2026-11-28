@@ -23,8 +23,34 @@
     fn($(screen, ".wrap"), params || {}, screen);
     if (TABS.some((t) => t.id === id)) appEl.appendChild(tabBar(id));
     else screen.style.paddingBottom = "calc(var(--sb) + 32px)";
-    try { history.replaceState(null, "", "#" + id); } catch (e) {}
+    try { history.replaceState(history.state, "", "#" + id); } catch (e) {}
+    if (id === "home") installBanner($(screen, ".wrap"));
   };
+  const standalone = () => navigator.standalone || (window.matchMedia && matchMedia("(display-mode: standalone)").matches);
+  // Gợi ý cài ra Màn hình chính: mở như app thật, không còn thanh Safari, không quẹt nhầm thoát
+  function installBanner(wrap) {
+    if (standalone() || Store.get().settings.hideInstall) return;
+    const b = el(`<div class="card col" style="gap:6px;border:1.5px solid var(--brand)">
+      <div class="row" style="justify-content:space-between"><b>Cài SpeakUp ra màn hình chính</b><button class="small muted" data-x>Ẩn</button></div>
+      <div class="small">Trong Safari: bấm nút <b>Chia sẻ</b> (ô vuông có mũi tên lên) › <b>Thêm vào MH chính</b> › Thêm. Từ đó mở bằng icon SpeakUp: toàn màn hình như app thật, không còn quẹt nhầm là thoát.</div>
+      <div class="small muted">Nếu mở từ icon mà micro không nhận giọng, mở lại bằng Safari và báo em.</div></div>`);
+    $(b, "[data-x]").onclick = () => { Store.setSetting("hideInstall", true); b.remove(); };
+    wrap.prepend(b);
+  }
+  // Chặn quẹt "Quay lại" của Safari làm thoát app: quẹt = quay lại trong app
+  function guardBack() {
+    try {
+      history.replaceState({ root: 1 }, "", location.href);
+      history.pushState({ g: 1 }, "", location.href);
+      window.addEventListener("popstate", () => {
+        history.pushState({ g: 1 }, "", location.href);
+        const x = document.querySelector(".lesson-top [data-x]");
+        if (document.querySelector(".sheet-bg, .sheet")) return;
+        if (x) x.click();
+        else if (current !== "home" && current !== "onboard") App.go("home");
+      });
+    } catch (e) {}
+  }
   function tabBar(active) {
     const due = Store.dueCards().length;
     const t = el(`<nav class="tabs">${TABS.map((x) => `<button class="${x.id === active ? "on" : ""}" data-t="${x.id}" aria-label="${x.label}">${icon(x.icon)}${x.id === "review" && due ? `<span class="badge">${due > 99 ? "99+" : due}</span>` : ""}<span>${x.label}</span></button>`).join("")}</nav>`);
@@ -241,13 +267,14 @@
       <div class="row" style="justify-content:space-between"><button class="chip" data-a="type">${icon("pen", 'width="16"')} Gõ chữ</button><button class="chip" data-a="end">Kết thúc & nhận xét</button></div></div>`;
     bindBack(w);
     const chat = $(w, ".chat"), typing = $(w, ".typing");
+    chat.before(U.autoMicChip());
     function addPartner(r) {
       const b = el(`<div class="bub them"><div class="who">${esc((scn.role || "AI").split(",")[0])}</div><div class="en">${esc(r.reply)}</div><div class="vn" hidden>${esc(r.reply_vn || "")}</div><div class="row" style="gap:12px"><button class="small muted" style="font-weight:600" data-t>Dịch</button><button class="small muted" style="font-weight:600" data-d>Luyện câu này</button></div></div>`);
       $(b, "[data-t]").onclick = (e) => { e.stopPropagation(); $(b, ".vn").hidden = !$(b, ".vn").hidden; };
       $(b, "[data-d]").onclick = (e) => { e.stopPropagation(); U.drillSheet(r.reply, r.reply_vn); };
       b.onclick = () => U.say(r.reply, { who: "David" });
       chat.appendChild(b);
-      U.say(r.reply, { who: "David" });
+      U.say(r.reply, { who: "David" }).then(() => U.autoMic(w));
       b.scrollIntoView({ behavior: "smooth", block: "nearest" });
     }
     async function send(text) {
@@ -362,6 +389,10 @@
         <button class="btn soft sm" data-a="tv">${icon("play", 'width="18"')} Nghe thử</button>
         <div class="small muted">Giọng hay hơn: Cài đặt iPhone › Trợ năng › Nội dung được đọc › Giọng nói › Tiếng Anh › tải giọng có chữ “Nâng cao” hoặc “Cao cấp” (VD: Ava, Zoe, Evan), rồi chọn ở đây.</div>
       </div>
+      <div class="card col"><h3>Trải nghiệm</h3>
+        <label class="row small"><input type="checkbox" id="s-music" ${st.music !== false ? "checked" : ""}> Nhạc nền nhẹ khi làm bài (tự nhỏ lại khi máy đọc, tắt khi anh nói)</label>
+        <label class="row small"><input type="checkbox" id="s-automic" ${st.autoMic !== false ? "checked" : ""}> Hội thoại: máy nói xong tự bật mic cho anh trả lời</label>
+      </div>
       <div class="card col"><h3>Chấm phát âm</h3>
         <div class="row" style="gap:8px"><button class="chip ${st.engine !== "azure" ? "on" : ""}" data-eng="basic">Cơ bản (miễn phí)</button><button class="chip ${st.engine === "azure" ? "on" : ""}" data-eng="azure">Chuẩn · Azure</button></div>
         <div class="small muted">Cơ bản: nhận diện giọng của iPhone + đối chiếu âm vị + đo nhịp nói từ bản ghi âm. Chuẩn: Microsoft Azure chấm trực tiếp từng âm vị trên sóng âm (công nghệ cùng loại các app lớn dùng). Gói miễn phí F0 = 5 giờ ghi âm/tháng, đủ cho ~2.000 lượt nói.</div>
@@ -393,6 +424,8 @@
     const save = (k, v) => Store.setSetting(k, v);
     $(w, "#s-name").onchange = (e) => save("name", e.target.value.trim());
     $$(w, "[data-min]").forEach((b) => (b.onclick = () => { save("dailyMin", +b.dataset.min); $$(w, "[data-min]").forEach((x) => x.classList.toggle("on", x === b)); }));
+    $(w, "#s-music").onchange = (e) => save("music", e.target.checked);
+    $(w, "#s-automic").onchange = (e) => save("autoMic", e.target.checked);
     $(w, "#s-voice").onchange = (e) => save("voice", e.target.value);
     $(w, "#s-rate").oninput = (e) => { save("rate", +e.target.value); $(w, "[data-rv]").textContent = (+e.target.value).toFixed(2); };
     $(w, '[data-a="tv"]').onclick = () => Speech.tts.speak("Hi, I'm your English coach. Nice to meet you!");
@@ -515,6 +548,7 @@
   /* ------------------------------ KHỞI ĐỘNG ------------------------------ */
   function boot() {
     Speech.loadCMU();
+    guardBack();
     const h = (location.hash || "").slice(1);
     const allowed = ["home", "path", "lab", "review", "me", "settings", "talk"];
     App.go(Store.get().onboarded ? (allowed.includes(h) ? h : "home") : "onboard");

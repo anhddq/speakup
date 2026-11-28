@@ -8,7 +8,7 @@
     settings: {
       name: "", goal: "business", dailyMin: 15, rate: 0.92, voice: "",
       engine: "basic", azureKey: "", azureRegion: "southeastasia",
-      claudeKey: "", claudeModel: "claude-haiku-5-5", record: true, showVN: true
+      claudeKey: "", claudeModel: "claude-haiku-5-5", record: true, showVN: true, music: true, autoMic: true
     },
     level: null,            // kết quả test: {cefr, toeic, score, sections, date, startUnit}
     xp: 0,

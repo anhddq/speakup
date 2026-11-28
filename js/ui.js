@@ -71,14 +71,21 @@
   U.chime = (good) => {
     try {
       const c = Speech.audioCtx();
-      const notes = good ? [660, 880] : [300, 220];
-      notes.forEach((f, i) => {
-        const o = c.createOscillator(), g = c.createGain();
-        o.type = good ? "sine" : "triangle"; o.frequency.value = f;
-        g.gain.setValueAtTime(0.0001, c.currentTime + i * 0.11);
-        g.gain.exponentialRampToValueAtTime(0.18, c.currentTime + i * 0.11 + 0.02);
-        g.gain.exponentialRampToValueAtTime(0.0001, c.currentTime + i * 0.11 + 0.22);
-        o.connect(g).connect(c.destination); o.start(c.currentTime + i * 0.11); o.stop(c.currentTime + i * 0.11 + 0.25);
+      if (c.state === "suspended") c.resume();
+      // Đúng: hai nốt kiểu marimba đi lên, sáng mà gọn. Sai: hai nốt trầm đi xuống, nhẹ nhàng (không còi báo lỗi)
+      const notes = good ? [[784, 0], [1175, 0.09]] : [[392, 0], [311, 0.16]];
+      notes.forEach(([f, d]) => {
+        const t = c.currentTime + d, dur = good ? 0.45 : 0.5;
+        [1, good ? 4 : 2].forEach((h, k) => {
+          const o = c.createOscillator(), g = c.createGain(), lp = c.createBiquadFilter();
+          o.type = good ? "sine" : "triangle"; o.frequency.value = f * h;
+          lp.type = "lowpass"; lp.frequency.value = good ? 5000 : 900;
+          const v = (good ? 0.2 : 0.16) * (k ? 0.18 : 1);
+          g.gain.setValueAtTime(0.0001, t);
+          g.gain.exponentialRampToValueAtTime(v, t + 0.012);
+          g.gain.exponentialRampToValueAtTime(0.0001, t + dur * (k ? 0.4 : 1));
+          o.connect(lp).connect(g).connect(c.destination); o.start(t); o.stop(t + dur + 0.05);
+        });
       });
     } catch (e) {}
     U.vibrate(good ? 15 : [30, 40, 30]);
@@ -130,6 +137,18 @@
       setIdle(live.textContent === "Đang chấm…" ? "Bấm micro để nói lại" : null);
     });
     return { reset: () => setIdle("") };
+  };
+  /* Tự bật mic sau khi máy nói xong (chế độ hội thoại). iOS có thể đòi chạm tay: khi đó vẫn bấm nút như thường */
+  U.autoMic = (container) => {
+    if (Store.get().settings.autoMic === false || !document.body.contains(container)) return;
+    const m = U.$(container, ".mic");
+    if (m && !m.disabled && !m.classList.contains("rec") && !m.classList.contains("busy")) setTimeout(() => m.click(), 250);
+  };
+  U.autoMicChip = () => {
+    const on = Store.get().settings.autoMic !== false;
+    const b = U.el(`<button class="chip ${on ? "on" : ""}">${U.icon("mic", 'width="16"')} Tự bật mic: ${on ? "Bật" : "Tắt"}</button>`);
+    b.onclick = () => { const v = Store.get().settings.autoMic === false; Store.setSetting("autoMic", v); b.classList.toggle("on", v); b.lastChild.textContent = " Tự bật mic: " + (v ? "Bật" : "Tắt"); };
+    return b;
   };
   U.micZone = (label) => `<div class="mic-zone"><button class="mic" aria-label="Bấm để nói"><span class="lvl"></span>${U.icon("mic")}</button><div class="live">${U.esc(label || "Bấm micro và nói")}</div></div>`;
 

@@ -21,10 +21,19 @@
     let i = -1, cur = null, mode = "continue", checkFn = null, locked = false;
     const steps = cfg.steps;
 
+    Music.start();
+    const musicBtn = el(`<button class="icon-btn" aria-label="Nhạc nền" style="font-size:18px">${Store.get().settings.music !== false ? "♫" : "<s>♫</s>"}</button>`);
+    $(screen, ".lesson-top").appendChild(musicBtn);
+    musicBtn.onclick = () => {
+      const on = Store.get().settings.music === false;
+      Store.setSetting("music", on);
+      musicBtn.innerHTML = on ? "♫" : "<s>♫</s>";
+      on ? Music.start() : Music.stop();
+    };
     $(screen, "[data-x]").onclick = () => {
       Speech.tts.stop();
       const sh = U.sheet(`<h2>Dừng bài học?</h2><p class="muted">Tiến độ của bài này sẽ không được lưu.</p><button class="btn block bad" data-q>Thoát bài</button><button class="btn block ghost" data-c>Học tiếp</button>`);
-      $(sh.el, "[data-q]").onclick = () => { sh.close(); Speech.rec.release(); cfg.onExit ? cfg.onExit() : App.go("path"); };
+      $(sh.el, "[data-q]").onclick = () => { sh.close(); Speech.rec.release(); Music.stop(); cfg.onExit ? cfg.onExit() : App.go("path"); };
       $(sh.el, "[data-c]").onclick = sh.close;
     };
 
@@ -32,8 +41,10 @@
       setButton(label, enabled = true, m = "continue") { btn.textContent = label; btn.disabled = !enabled; mode = m; },
       enable(on) { if (!locked) btn.disabled = !on; },
       onCheck(fn) { checkFn = fn; },
-      feedback(ok, title, detail) {
+      feedback(ok, title, detail, fo = {}) {
         if (cfg.neutral) { api.next(); return; }
+        if (fo.retry && cur && !cur._retry) steps.push({ ...cur, _retry: true, kicker: "Làm lại câu sai" });
+        if (fo.auto) { const at = i; setTimeout(() => { if (i === at && locked) go(); }, fo.auto); }
         footer.className = "footer " + (ok ? "good" : "bad");
         fb.hidden = false;
         fb.innerHTML = `<div style="color:${ok ? "var(--good)" : "var(--bad)"}">${icon(ok ? "check" : "x", 'width="30" height="30"')}</div><div class="grow"><h3>${esc(title || (ok ? "Chính xác!" : "Chưa đúng"))}</h3>${detail ? `<div class="small">${detail}</div>` : ""}</div>`;
@@ -69,6 +80,7 @@
       const min = Math.max(1, Math.round((Date.now() - t0) / 60000));
       Store.addMinutes(min);
       Speech.rec.release();
+      Music.stop();
       const acc = scores.length ? Math.round((scores.reduce((a, b) => a + b, 0) / scores.length) * 100) : 100;
       cfg.onFinish && cfg.onFinish({ acc, min, log, scores });
     }
@@ -151,23 +163,21 @@
     reveal();
   };
 
+  // Trắc nghiệm: chạm là chấm ngay. Đúng → tự sang câu mới. Sai → hiện đáp án, câu này hỏi lại cuối bài.
   function mcq(s, api, html, correctIdx, opts = {}) {
     api.stage.innerHTML = html + `<div class="opts">${s.options.map((o, k) => `<button class="opt" data-k="${k}">${esc(N(o))}</button>`).join("")}</div>`;
-    let sel = -1;
-    api.setButton(opts.neutral ? "Tiếp tục" : "Kiểm tra", false, "check");
+    let done = false;
+    api.setButton("Chạm vào một đáp án", false, "check");
     $$(api.stage, ".opt").forEach((b) => (b.onclick = () => {
-      sel = +b.dataset.k;
-      $$(api.stage, ".opt").forEach((x) => x.classList.toggle("sel", x === b));
-      if (opts.speakOption) U.say(s.options[sel]);
-      api.enable(true);
-    }));
-    api.onCheck(() => {
-      const ok = sel === correctIdx;
+      if (done) return; done = true;
+      const sel = +b.dataset.k, ok = sel === correctIdx;
       api.score(ok ? 1 : 0, s.meta);
-      if (opts.neutral) { api.next(); return; }
-      $$(api.stage, ".opt").forEach((x, k) => { x.disabled = true; if (k === correctIdx) x.classList.add("right"); else if (k === sel) x.classList.add("wrong"); });
-      api.feedback(ok, ok ? pick(["Chính xác!", "Tuyệt vời!", "Đúng rồi!"], 1)[0] : "Chưa đúng", ok ? (opts.okDetail || "") : "Đáp án: " + esc(N(s.options[correctIdx])) + (opts.badDetail ? "<br>" + opts.badDetail : ""));
-    });
+      $$(api.stage, ".opt").forEach((x) => { x.disabled = true; x.classList.toggle("sel", x === b); });
+      if (opts.neutral) { setTimeout(() => api.next(), 280); return; } // bài test: không lộ đáp án, qua luôn
+      $$(api.stage, ".opt").forEach((x, k) => { if (k === correctIdx) x.classList.add("right"); else if (k === sel) x.classList.add("wrong"); });
+      if (opts.speakOption) U.say(s.options[correctIdx]);
+      api.feedback(ok, ok ? pick(["Chính xác!", "Tuyệt vời!", "Đúng rồi!"], 1)[0] : "Chưa đúng — lát nữa làm lại câu này", ok ? (opts.okDetail || "") : "Đáp án: " + esc(N(s.options[correctIdx])) + (opts.badDetail ? "<br>" + opts.badDetail : ""), { auto: ok && !opts.speakOption ? 1100 : 0, retry: !ok });
+    }));
   }
 
   STEPS.quiz = (s, api) => {
@@ -334,21 +344,22 @@
     let t = -1, fails = 0, passed = 0, turnDone = -1;
     api.stage.innerHTML = `<div class="label">Nhiệm vụ nhập vai</div><h2>${esc(rp.title)}</h2>
       <div class="scene"><div class="label">Nhiệm vụ của anh</div><div>${esc(N(rp.goal_vn))}</div><div class="small muted">Nói chuyện với ${esc(rp.partner)} · ${rp.turns.length} lượt</div></div>
-      <div class="chat bubbles"></div><div class="turn-zone col"></div>`;
+      <div data-am></div><div class="chat bubbles"></div><div class="turn-zone col"></div>`;
     const chat = $(api.stage, ".chat"), zone = $(api.stage, ".turn-zone");
+    $(api.stage, "[data-am]").appendChild(U.autoMicChip());
     api.setButton("Hoàn thành nhiệm vụ để tiếp tục", false);
     function partnerSay(text, vn) {
       const b = el(`<div class="bub them"><div class="who">${esc(rp.partner)}</div><div class="en">${U.tappable(text, s.unit.vocab)}</div><div class="vn" hidden>${esc(N(vn || ""))}</div><button class="small muted" style="align-self:flex-start;font-weight:600" data-t>Dịch</button></div>`);
       $(b, "[data-t]").onclick = (e) => { e.stopPropagation(); const v = $(b, ".vn"); v.hidden = !v.hidden; };
       b.onclick = (e) => { const w = e.target.closest(".w"); if (w) U.wordSheet(w.dataset.w, N(text), s.unit.vocab); else U.say(text, { who: rp.partner }); };
       chat.appendChild(b);
-      U.say(text, { who: rp.partner });
+      return U.say(text, { who: rp.partner });
     }
     function nextTurn() {
       t++; fails = 0;
       if (t >= rp.turns.length) return done();
       const turn = rp.turns[t];
-      partnerSay(turn.partner, turn.partner_vn);
+      const spoken = partnerSay(turn.partner, turn.partner_vn);
       zone.innerHTML = `<div class="row" style="gap:8px;flex-wrap:wrap"><button class="chip" data-h>${icon("bulb", 'width="16"')} Gợi ý</button><button class="chip" data-m>${icon("eye", 'width="16"')} Xem câu mẫu</button></div><div class="tip" data-hint hidden></div>`;
       $(zone, "[data-h]").onclick = () => { const h = $(zone, "[data-hint]"); h.hidden = false; h.textContent = N(turn.hint_vn); };
       $(zone, "[data-m]").onclick = () => { const h = $(zone, "[data-hint]"); h.hidden = false; h.innerHTML = esc(N(turn.hint_vn)) + `<br><b style="font-family:var(--f-body)">${esc(N(turn.model))}</b>`; U.say(turn.model); fails = Math.max(fails, 1); };
@@ -372,6 +383,8 @@
       } });
       zone.appendChild(r.el);
       zone.scrollIntoView({ behavior: "smooth", block: "end" });
+      const myTurn = t;
+      spoken.then(() => { if (t === myTurn) U.autoMic(zone); });
     }
     function done() {
       const sc = passed / rp.turns.length;
