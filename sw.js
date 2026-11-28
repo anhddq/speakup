@@ -1,8 +1,8 @@
 /* Service worker: mở app tức thì từ bộ nhớ máy, tự cập nhật ngầm khi có mạng */
-const V = "speakup-v3";
-const VER = "?v=3"; // khớp với index.html
+const V = "speakup-v4";
+const VER = "?v=4"; // khớp với index.html
 const CORE = ["./", "index.html", "manifest.webmanifest", "icons/icon-192.png", "icons/icon-180.png"]
-  .concat(["js/store.js", "js/speech.js", "js/ai.js", "js/ui.js", "js/lesson.js", "js/app.js", "data/pron-data.js", "data/placement-test.js"]
+  .concat(["js/store.js", "js/speech.js", "js/ai.js", "js/ui.js", "js/lesson.js", "js/app.js", "data/pron-data.js", "data/placement-test.js", "data/audio-index.js"]
     .concat(Array.from({ length: 12 }, (_, i) => "data/unit-" + String(i + 1).padStart(2, "0") + ".js")).map((p) => p + VER));
 self.addEventListener("install", (e) => { e.waitUntil(caches.open(V).then((c) => c.addAll(CORE)).then(() => self.skipWaiting())); });
 self.addEventListener("activate", (e) => { e.waitUntil(caches.keys().then((ks) => Promise.all(ks.filter((k) => k !== V).map((k) => caches.delete(k)))).then(() => self.clients.claim())); });

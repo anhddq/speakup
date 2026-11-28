@@ -255,15 +255,87 @@
   };
   // Giọng cho từng nhân vật để hội thoại sinh động
   const CHAR_VOICE = { Emma: { gender: "f", accent: "GB" }, David: { gender: "m" }, Mai: { gender: "f" }, Ken: { gender: "m" }, Sofia: { gender: "f" } };
+  /* Giọng thu sẵn (file audio/*.m4a): ưu tiên dùng vì giọng máy iPhone để tiếng Việt
+     hay đọc nhầm câu tiếng Anh bằng giọng Việt. Câu không có sẵn (AI, câu có tên) mới dùng giọng máy. */
+  const AUDIO = new Set(String(window.AUDIO_IDS || "").split(",").filter(Boolean));
+  const fnv = (s) => { let x = 0x811c9dc5; for (let i = 0; i < s.length; i++) { x ^= s.charCodeAt(i); x = Math.imul(x, 0x01000193) >>> 0; } return x.toString(16).padStart(8, "0"); };
+  const player = new Audio(); player.preload = "auto";
+  let playerFin = null;
+  // iOS chỉ cho phát âm thanh sau khi người dùng chạm: "mở khoá" trình phát ở lần chạm đầu
+  const unlock = () => {
+    document.removeEventListener("touchend", unlock, true); document.removeEventListener("click", unlock, true);
+    if (player.src) return;
+    player.src = "data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YQAAAAA=";
+    player.play().catch(() => {});
+  };
+  document.addEventListener("touchend", unlock, true); document.addEventListener("click", unlock, true);
+  function playRecorded(text, voice, rate) {
+    let t = String(text).trim();
+    if (/^\S+$/.test(t)) { t = t.toLowerCase().replace(/[’]/g, "'").replace(/^[^a-z0-9]+|[^a-z0-9]+$/g, ""); voice = "Samantha"; } // từ đơn: thu chung một giọng
+    const id = fnv(voice + "|" + t);
+    if (!AUDIO.has(id)) return null;
+    return new Promise((resolve) => {
+      if (playerFin) playerFin();
+      let done = false;
+      const fin = () => { if (done) return; done = true; playerFin = null; player.onended = player.onerror = null; resolve(true); };
+      playerFin = fin;
+      player.onended = fin; player.onerror = fin;
+      player.src = "audio/" + id + ".m4a";
+      player.playbackRate = rate; player.defaultPlaybackRate = rate;
+      try { player.preservesPitch = true; } catch (e) {}
+      player.play().then(() => { player.playbackRate = rate; }).catch(fin);
+    });
+  }
+  const MALE_CHAR = { David: 1, Ken: 1 };
+  // Chờ danh sách giọng (iOS nạp chậm, nhất là khi mở từ màn hình chính)
+  function waitVoices(ms) {
+    if (TTS.english().length || !window.speechSynthesis) return Promise.resolve();
+    return new Promise((r) => { const t0 = Date.now(); const tick = () => { loadVoices(); if (TTS.english().length || Date.now() - t0 > ms) r(); else setTimeout(tick, 100); }; tick(); });
+  }
   TTS.speak = function (text, opts = {}) {
+    const st = window.Store ? Store.get().settings : {};
+    const rate = (opts.rate || st.rate || 0.92) * (opts.slow ? 0.7 : 1);
+    TTS.stop();
+    const voice = opts.who && MALE_CHAR[opts.who] ? "Daniel" : "Samantha";
+    const rec = playRecorded(text, voice, rate);
+    if (rec) return rec;
+    // Câu có tên người học: phần tiếng Anh phát file thu sẵn, tên đọc bằng giọng Việt của máy
+    const nm = window.U && U.N ? U.N("{name}") : "";
+    if (nm && String(text).includes(nm)) {
+      const parts = String(text).split(nm).map((p) => p.trim());
+      const id = (p) => fnv(voice + "|" + p);
+      if (parts.every((p) => !/[a-z]/i.test(p) || AUDIO.has(id(p)))) {
+        const token = (TTS._seq = (TTS._seq || 0) + 1);
+        return (async () => {
+          for (let i = 0; i < parts.length; i++) {
+            if (TTS._seq !== token) return true;
+            if (/[a-z]/i.test(parts[i])) await playRecorded(parts[i], voice, rate);
+            if (TTS._seq !== token) return true;
+            if (i < parts.length - 1) await TTS.live(nm, { lang: "vi-VN", rate: 1 });
+          }
+          return true;
+        })();
+      }
+    }
+    if (/[ăâđêôơưàáạảãèéẹẻẽìíịỉĩòóọỏõùúụủũỳýỵỷỹ]/i.test(text) && /^\S+(\s\S+)?$/.test(String(text).trim())) return TTS.live(text, { lang: "vi-VN", rate: 1 });
+    return waitVoices(1200).then(() => TTS.live(text, opts));
+  };
+  TTS.live = function (text, opts = {}) {
     return new Promise((resolve) => {
       if (!window.speechSynthesis) return resolve(false);
       try { speechSynthesis.cancel(); } catch (e) {}
       const u = new SpeechSynthesisUtterance(text);
       const st = window.Store ? Store.get().settings : {};
       const who = opts.who && CHAR_VOICE[opts.who];
-      const v = TTS.pick(who || {});
-      if (v) { u.voice = v; u.lang = v.lang; } else u.lang = "en-US";
+      if (opts.lang) { // đọc tên tiếng Việt
+        u.lang = opts.lang;
+        const vv = TTS.voices.find((x) => x.lang && x.lang.replace("_", "-").toLowerCase() === opts.lang.toLowerCase());
+        if (vv) u.voice = vv;
+      } else {
+        const v = TTS.pick(who || {});
+        u.lang = "en-US";
+        if (v) { u.voice = v; u.lang = v.lang; }
+      }
       u.rate = (opts.rate || st.rate || 0.92) * (opts.slow ? 0.7 : 1);
       u.pitch = 1;
       let done = false;
@@ -277,7 +349,12 @@
       }, 70);
     });
   };
-  TTS.stop = function () { try { speechSynthesis.cancel(); } catch (e) {} };
+  TTS.stop = function () {
+    TTS._seq = (TTS._seq || 0) + 1;
+    try { player.pause(); } catch (e) {}
+    if (playerFin) playerFin();
+    try { speechSynthesis.cancel(); } catch (e) {}
+  };
 
   /* ---------------------------- Ghi âm ---------------------------- */
   const Rec = { stream: null };
